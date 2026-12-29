@@ -4,8 +4,9 @@ Author: Charles R. Qi
 Date: November 2017
 """
 
-import numpy as np
-import tensorflow as tf
+import tensorflow.compat.v1 as tf
+
+tf.disable_eager_execution()
 
 def _variable_on_cpu(name, shape, initializer, use_fp16=False):
   """Helper to create a Variable stored on CPU memory.
@@ -39,7 +40,7 @@ def _variable_with_weight_decay(name, shape, stddev, wd, use_xavier=True):
     Variable Tensor
   """
   if use_xavier:
-    initializer = tf.contrib.layers.xavier_initializer()
+    initializer = tf.glorot_uniform_initializer()
   else:
     initializer = tf.truncated_normal_initializer(stddev=stddev)
   var = _variable_on_cpu(name, shape, initializer)
@@ -87,9 +88,9 @@ def conv1d(inputs,
   with tf.variable_scope(scope) as sc:
     assert(data_format=='NHWC' or data_format=='NCHW')
     if data_format == 'NHWC':
-      num_in_channels = inputs.get_shape()[-1].value
+      num_in_channels = inputs.get_shape()[-1]
     elif data_format=='NCHW':
-      num_in_channels = inputs.get_shape()[1].value
+      num_in_channels = inputs.get_shape()[1]
     kernel_shape = [kernel_size,
                     num_in_channels, num_output_channels]
     kernel = _variable_with_weight_decay('weights',
@@ -100,7 +101,7 @@ def conv1d(inputs,
     outputs = tf.nn.conv1d(inputs, kernel,
                            stride=stride,
                            padding=padding,
-                           data_format=data_format)
+                           data_format='NWC' if data_format == 'NHWC' else 'NCW')
     biases = _variable_on_cpu('biases', [num_output_channels],
                               tf.constant_initializer(0.0))
     outputs = tf.nn.bias_add(outputs, biases, data_format=data_format)
@@ -156,9 +157,9 @@ def conv2d(inputs,
       kernel_h, kernel_w = kernel_size
       assert(data_format=='NHWC' or data_format=='NCHW')
       if data_format == 'NHWC':
-        num_in_channels = inputs.get_shape()[-1].value
+        num_in_channels = inputs.get_shape()[-1]
       elif data_format=='NCHW':
-        num_in_channels = inputs.get_shape()[1].value
+        num_in_channels = inputs.get_shape()[1]
       kernel_shape = [kernel_h, kernel_w,
                       num_in_channels, num_output_channels]
       kernel = _variable_with_weight_decay('weights',
@@ -222,7 +223,7 @@ def conv2d_transpose(inputs,
   """
   with tf.variable_scope(scope) as sc:
       kernel_h, kernel_w = kernel_size
-      num_in_channels = inputs.get_shape()[-1].value
+      num_in_channels = inputs.get_shape()[-1]
       kernel_shape = [kernel_h, kernel_w,
                       num_output_channels, num_in_channels] # reversed to conv2d
       kernel = _variable_with_weight_decay('weights',
@@ -241,9 +242,9 @@ def conv2d_transpose(inputs,
           return dim_size
 
       # caculate output shape
-      batch_size = inputs.get_shape()[0].value
-      height = inputs.get_shape()[1].value
-      width = inputs.get_shape()[2].value
+      batch_size = inputs.get_shape()[0]
+      height = inputs.get_shape()[1]
+      width = inputs.get_shape()[2]
       out_height = get_deconv_dim(height, stride_h, kernel_h, padding)
       out_width = get_deconv_dim(width, stride_w, kernel_w, padding)
       output_shape = [batch_size, out_height, out_width, num_output_channels]
@@ -300,7 +301,7 @@ def conv3d(inputs,
   """
   with tf.variable_scope(scope) as sc:
     kernel_d, kernel_h, kernel_w = kernel_size
-    num_in_channels = inputs.get_shape()[-1].value
+    num_in_channels = inputs.get_shape()[-1]
     kernel_shape = [kernel_d, kernel_h, kernel_w,
                     num_in_channels, num_output_channels]
     kernel = _variable_with_weight_decay('weights',
@@ -344,7 +345,7 @@ def fully_connected(inputs,
     Variable tensor of size B x num_outputs.
   """
   with tf.variable_scope(scope) as sc:
-    num_input_units = inputs.get_shape()[-1].value
+    num_input_units = inputs.get_shape()[-1]
     weights = _variable_with_weight_decay('weights',
                                           shape=[num_input_units, num_outputs],
                                           use_xavier=use_xavier,
@@ -465,70 +466,32 @@ def avg_pool3d(inputs,
     return outputs
 
 
-def batch_norm_template_unused(inputs, is_training, scope, moments_dims, bn_decay):
-  """ NOTE: this is older version of the util func. it is deprecated.
-  Batch normalization on convolutional maps and beyond...
-  Ref.: http://stackoverflow.com/questions/33949786/how-could-i-use-batch-normalization-in-tensorflow
-  
-  Args:
-      inputs:        Tensor, k-D input ... x C could be BC or BHWC or BDHWC
-      is_training:   boolean tf.Varialbe, true indicates training phase
-      scope:         string, variable scope
-      moments_dims:  a list of ints, indicating dimensions for moments calculation
-      bn_decay:      float or float tensor variable, controling moving average weight
-  Return:
-      normed:        batch-normalized maps
-  """
-  with tf.variable_scope(scope) as sc:
-    num_channels = inputs.get_shape()[-1].value
-    beta = _variable_on_cpu(name='beta',shape=[num_channels],
-                            initializer=tf.constant_initializer(0))
-    gamma = _variable_on_cpu(name='gamma',shape=[num_channels],
-                            initializer=tf.constant_initializer(1.0))
-    batch_mean, batch_var = tf.nn.moments(inputs, moments_dims, name='moments')
-    decay = bn_decay if bn_decay is not None else 0.9
-    ema = tf.train.ExponentialMovingAverage(decay=decay)
-    # Operator that maintains moving averages of variables.
-    # Need to set reuse=False, otherwise if reuse, will see moments_1/mean/ExponentialMovingAverage/ does not exist
-    # https://github.com/shekkizh/WassersteinGAN.tensorflow/issues/3
-    with tf.variable_scope(tf.get_variable_scope(), reuse=False):
-        ema_apply_op = tf.cond(is_training,
-                               lambda: ema.apply([batch_mean, batch_var]),
-                               lambda: tf.no_op())
-    
-    # Update moving average and return current batch's avg and var.
-    def mean_var_with_update():
-      with tf.control_dependencies([ema_apply_op]):
-        return tf.identity(batch_mean), tf.identity(batch_var)
-    
-    # ema.average returns the Variable holding the average of var.
-    mean, var = tf.cond(is_training,
-                        mean_var_with_update,
-                        lambda: (ema.average(batch_mean), ema.average(batch_var)))
-    normed = tf.nn.batch_normalization(inputs, mean, var, beta, gamma, 1e-3)
-  return normed
+def batch_norm_template(inputs, is_training, scope, moments_dims, bn_decay, data_format='NHWC'):
+  """Keep contrib variable names and update moving moments inline during training."""
+  decay = 0.9 if bn_decay is None else bn_decay
+  axis = 1 if data_format == 'NCHW' else inputs.shape.ndims - 1
+  if axis == 1:
+    moments_dims = [i for i in range(inputs.shape.ndims) if i != axis]
+  shape = [inputs.shape[axis]]
+  with tf.variable_scope(scope):
+    beta = tf.get_variable('beta', shape, initializer=tf.zeros_initializer())
+    gamma = tf.get_variable('gamma', shape, initializer=tf.ones_initializer())
+    mean = tf.get_variable('moving_mean', shape, initializer=tf.zeros_initializer(), trainable=False)
+    var = tf.get_variable('moving_variance', shape, initializer=tf.ones_initializer(), trainable=False)
 
+    def training_stats():
+      m, v = tf.nn.moments(inputs, moments_dims)
+      updates = [tf.assign_sub(mean, (mean - m) * (1 - decay)),
+                 tf.assign_sub(var, (var - v) * (1 - decay))]
+      with tf.control_dependencies(updates):
+        return tf.identity(m), tf.identity(v)
 
-def batch_norm_template(inputs, is_training, scope, moments_dims_unused, bn_decay, data_format='NHWC'):
-  """ Batch normalization on convolutional maps and beyond...
-  Ref.: http://stackoverflow.com/questions/33949786/how-could-i-use-batch-normalization-in-tensorflow
-  
-  Args:
-      inputs:        Tensor, k-D input ... x C could be BC or BHWC or BDHWC
-      is_training:   boolean tf.Varialbe, true indicates training phase
-      scope:         string, variable scope
-      moments_dims:  a list of ints, indicating dimensions for moments calculation
-      bn_decay:      float or float tensor variable, controling moving average weight
-      data_format:   'NHWC' or 'NCHW'
-  Return:
-      normed:        batch-normalized maps
-  """
-  bn_decay = bn_decay if bn_decay is not None else 0.9
-  return tf.contrib.layers.batch_norm(inputs, 
-                                      center=True, scale=True,
-                                      is_training=is_training, decay=bn_decay,updates_collections=None,
-                                      scope=scope,
-                                      data_format=data_format)
+    m, v = tf.cond(tf.convert_to_tensor(is_training), training_stats,
+                   lambda: (tf.identity(mean), tf.identity(var)))
+    if data_format == 'NCHW':
+      broadcast = [1, -1] + [1] * (inputs.shape.ndims - 2)
+      m, v, beta, gamma = [tf.reshape(t, broadcast) for t in (m, v, beta, gamma)]
+    return tf.nn.batch_normalization(inputs, m, v, beta, gamma, 1e-3)
 
 
 def batch_norm_for_fc(inputs, is_training, bn_decay, scope):
@@ -609,7 +572,7 @@ def dropout(inputs,
     tensor variable
   """
   with tf.variable_scope(scope) as sc:
-    outputs = tf.cond(is_training,
-                      lambda: tf.nn.dropout(inputs, keep_prob, noise_shape),
+    outputs = tf.cond(tf.convert_to_tensor(is_training),
+                      lambda: tf.nn.dropout(inputs, rate=1 - keep_prob, noise_shape=noise_shape),
                       lambda: inputs)
     return outputs

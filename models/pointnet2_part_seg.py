@@ -1,12 +1,12 @@
 import os
 import sys
 BASE_DIR = os.path.dirname(__file__)
-sys.path.append(BASE_DIR)
-sys.path.append(os.path.join(BASE_DIR, '../utils'))
-import tensorflow as tf
+if not __package__:
+    sys.path.append(os.path.dirname(os.path.abspath(BASE_DIR)))
+import tensorflow.compat.v1 as tf
 import numpy as np
-import tf_util
-from pointnet_util import pointnet_sa_module, pointnet_fp_module
+from utils import tf_util
+from utils.pointnet_util import pointnet_sa_module, pointnet_fp_module
 
 def placeholder_inputs(batch_size, num_point):
     pointclouds_pl = tf.placeholder(tf.float32, shape=(batch_size, num_point, 6))
@@ -15,9 +15,9 @@ def placeholder_inputs(batch_size, num_point):
 
 
 def get_model(point_cloud, is_training, bn_decay=None):
-    """ Part segmentation PointNet, input is BxNx6 (XYZ NormalX NormalY NormalZ), output Bx50 """
-    batch_size = point_cloud.get_shape()[0].value
-    num_point = point_cloud.get_shape()[1].value
+    """ Part segmentation PointNet, input is BxNx6 (XYZ NormalX NormalY NormalZ), output BxNx50 """
+    batch_size = point_cloud.get_shape()[0]
+    num_point = point_cloud.get_shape()[1]
     end_points = {}
     l0_xyz = tf.slice(point_cloud, [0,0,0], [-1,-1,3])
     l0_points = tf.slice(point_cloud, [0,0,3], [-1,-1,3])

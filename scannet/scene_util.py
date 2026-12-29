@@ -4,7 +4,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(BASE_DIR)
 
 import numpy as np
-from sklearn.neighbors import NearestNeighbors
+from scipy.spatial import cKDTree
 from numpy import linalg as la
 import scipy.io as sio
 
@@ -40,8 +40,8 @@ def virtual_scan(xyz, mode=-1):
   rays_aer = cart2sph(rays)
   local_xyz = xyz-camloc.reshape(1,-1)
   local_aer = cart2sph(local_xyz)
-  nbrs = NearestNeighbors(n_neighbors=1, algorithm='kd_tree').fit(rays_aer[:,:2])
-  mindd, minidx = nbrs.kneighbors(local_aer[:,:2])
+  nbrs = cKDTree(rays_aer[:,:2])
+  mindd, minidx = nbrs.query(local_aer[:,:2])
   mindd = mindd.reshape(-1)
   minidx = minidx.reshape(-1)
 

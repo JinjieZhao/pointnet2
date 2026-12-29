@@ -2,26 +2,26 @@
     PointNet version 1 Model
     Reference: https://github.com/charlesq34/pointnet
 '''
-import tensorflow as tf
+import tensorflow.compat.v1 as tf
 import numpy as np
 import math
 import sys
 import os
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-sys.path.append(BASE_DIR)
-sys.path.append(os.path.join(BASE_DIR, '../utils'))
-import tf_util
+if not __package__:
+    sys.path.append(os.path.dirname(os.path.abspath(BASE_DIR)))
+from utils import tf_util
 
 def placeholder_inputs(batch_size, num_point):
     pointclouds_pl = tf.placeholder(tf.float32, shape=(batch_size, num_point, 3))
-    labels_pl = tf.placeholder(tf.int32, shape=(batch_size))
+    labels_pl = tf.placeholder(tf.int32, shape=(batch_size,))
     return pointclouds_pl, labels_pl
 
 
 def get_model(point_cloud, is_training, bn_decay=None):
     """ Classification PointNet, input is BxNx3, output Bx40 """
-    batch_size = point_cloud.get_shape()[0].value
-    num_point = point_cloud.get_shape()[1].value
+    batch_size = point_cloud.get_shape()[0]
+    num_point = point_cloud.get_shape()[1]
     end_points = {}
     input_image = tf.expand_dims(point_cloud, -1)
     

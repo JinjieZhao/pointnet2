@@ -13,8 +13,7 @@ def pc_normalize(pc):
     centroid = np.mean(pc, axis=0)
     pc = pc - centroid
     m = np.max(np.sqrt(np.sum(pc**2, axis=1)))
-    pc = pc / m
-    return pc
+    return pc / m if m else pc
 
 class PartDataset():
     def __init__(self, root, npoints = 2500, classification = False, class_choice = None, split='train', normalize=True):
@@ -75,7 +74,7 @@ class PartDataset():
         self.classes = dict(zip(self.cat, range(len(self.cat))))
         self.num_seg_classes = 0
         if not self.classification:
-            for i in range(len(self.datapath)/50):
+            for i in range(len(self.datapath)//50):
                 l = len(np.unique(np.loadtxt(self.datapath[i][-1]).astype(np.uint8)))
                 if l > self.num_seg_classes:
                     self.num_seg_classes = l

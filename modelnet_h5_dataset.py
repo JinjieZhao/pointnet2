@@ -14,18 +14,6 @@ sys.path.append(os.path.join(ROOT_DIR, 'utils'))
 import provider
 
 
-# Download dataset for point cloud classification
-DATA_DIR = os.path.join(ROOT_DIR, 'data')
-if not os.path.exists(DATA_DIR):
-    os.mkdir(DATA_DIR)
-if not os.path.exists(os.path.join(DATA_DIR, 'modelnet40_ply_hdf5_2048')):
-    www = 'https://shapenet.cs.stanford.edu/media/modelnet40_ply_hdf5_2048.zip'
-    zipfile = os.path.basename(www)
-    os.system('wget %s; unzip %s' % (www, zipfile))
-    os.system('mv %s %s' % (zipfile[:-4], DATA_DIR))
-    os.system('rm %s' % (zipfile))
-
-
 def shuffle_data(data, labels):
     """ Shuffle data and labels.
         Input:
@@ -53,6 +41,8 @@ def loadDataFile(filename):
 
 class ModelNetH5Dataset(object):
     def __init__(self, list_filename, batch_size = 32, npoints = 1024, shuffle=True):
+        if not os.path.isfile(list_filename):
+            raise FileNotFoundError(f"Extract ModelNet40 HDF5 under data/ first. Missing {list_filename}")
         self.list_filename = list_filename
         self.batch_size = batch_size
         self.npoints = npoints

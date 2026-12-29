@@ -1,31 +1,22 @@
-import json
-import time
-import requests
 import numpy as np
+import requests
 
-import part_dataset_all_normal
-
-cnt = 100
-dataset = part_dataset_all_normal.list_data(cnt)
+from part_seg.clouds import HOST, REST_PORT, clouds, parser, report
 
 
-def segment():
-    url = "http://127.0.0.1:5001/point"
-    s = requests.Session()
-
-    start = time.time()
-    for data in dataset:
-        files = {'ndarray': data.tolist()}
-
-        response = s.request("GET", url, json=files)
-
-        json_array = json.loads(response.text)['ndarray']
-        array = np.array(json_array)
-    end = time.time()
-
-    print(end - start)
+def segment(dataset, host=HOST, port=REST_PORT, method="POST"):
+    url = f"http://{host}:{port}/point"
+    with requests.Session() as session:
+        session.trust_env = False  # Keep loopback traffic off system HTTP proxies.
+        for data in dataset:
+            response = session.request(method, url, json={"ndarray": data.tolist()}, timeout=60)
+            response.raise_for_status()
+            yield np.asarray(response.json()["ndarray"], dtype=np.int32)
 
 
-if __name__ == '__main__':
-    for _ in range(3):
-        segment()
+if __name__ == "__main__":
+    cli = parser(REST_PORT, samples=True)
+    cli.add_argument("--method", choices=["GET", "POST"], default="POST")
+    args = cli.parse_args()
+    for labels in segment(clouds(args), args.host, args.port, args.method):
+        report(labels)

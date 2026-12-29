@@ -1,13 +1,13 @@
-import tensorflow as tf
+import tensorflow.compat.v1 as tf
 import numpy as np
-from tf_grouping import query_ball_point, group_point
+from tf_ops.grouping.tf_grouping import query_ball_point, group_point
 
 class GroupPointTest(tf.test.TestCase):
   def test(self):
     pass
 
   def test_grad(self):
-    with tf.device('/gpu:0'):
+    with tf.device('/cpu:0'):
       points = tf.constant(np.random.random((1,128,16)).astype('float32'))
       print(points)
       xyz1 = tf.constant(np.random.random((1,128,3)).astype('float32'))

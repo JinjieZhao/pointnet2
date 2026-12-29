@@ -6,15 +6,34 @@ import os
 import os.path
 import json
 import numpy as np
-import sys
+from pathlib import Path
+
+DATA_PATH = Path(__file__).resolve().parents[1] / "data" / "shapenetcore_partanno_segmentation_benchmark_v0_normal"
+SEG_CLASSES = {
+    'Airplane': [0, 1, 2, 3],
+    'Bag': [4, 5],
+    'Cap': [6, 7],
+    'Car': [8, 9, 10, 11],
+    'Chair': [12, 13, 14, 15],
+    'Earphone': [16, 17, 18],
+    'Guitar': [19, 20, 21],
+    'Knife': [22, 23],
+    'Lamp': [24, 25, 26, 27],
+    'Laptop': [28, 29],
+    'Motorbike': [30, 31, 32, 33, 34, 35],
+    'Mug': [36, 37],
+    'Pistol': [38, 39, 40],
+    'Rocket': [41, 42, 43],
+    'Skateboard': [44, 45, 46],
+    'Table': [47, 48, 49],
+}
+
 
 def pc_normalize(pc):
-    l = pc.shape[0]
     centroid = np.mean(pc, axis=0)
     pc = pc - centroid
     m = np.max(np.sqrt(np.sum(pc**2, axis=1)))
-    pc = pc / m
-    return pc
+    return pc / m if m else pc
 
 class PartNormalDataset():
     def __init__(self, root, npoints = 2500, classification = False, split='train', normalize=True, return_cls_label = False):
@@ -72,11 +91,7 @@ class PartNormalDataset():
          
         self.classes = dict(zip(self.cat, range(len(self.cat))))
         # Mapping from category ('Chair') to a list of int [10,11,12,13] as segmentation labels
-        self.seg_classes = {'Earphone': [16, 17, 18], 'Motorbike': [30, 31, 32, 33, 34, 35], 'Rocket': [41, 42, 43], 'Car': [8, 9, 10, 11], 'Laptop': [28, 29], 'Cap': [6, 7], 'Skateboard': [44, 45, 46], 'Mug': [36, 37], 'Guitar': [19, 20, 21], 'Bag': [4, 5], 'Lamp': [24, 25, 26, 27], 'Table': [47, 48, 49], 'Airplane': [0, 1, 2, 3], 'Pistol': [38, 39, 40], 'Chair': [12, 13, 14, 15], 'Knife': [22, 23]}
-
-        for cat in sorted(self.seg_classes.keys()):
-            print(cat, self.seg_classes[cat])
-        
+        self.seg_classes = SEG_CLASSES
         self.cache = {} # from index to (point_set, cls, seg) tuple
         self.cache_size = 20000
         
@@ -115,48 +130,13 @@ class PartNormalDataset():
         return len(self.datapath)
 
     def get_data(self, index):
-        data = np.loadtxt(self.datapath[index][1]).astype(np.float32)
+        data = np.loadtxt(self.datapath[index][1], dtype=np.float32, ndmin=2)
         choice = np.random.choice(data.shape[0], self.npoints, replace=True)
         data = data[choice, :]
         return data
 
 
-import pickle
-
-
-def list_data(num):
-    if not os.path.exists("/home/zhaojinjie/PycharmProjects/pointnet2/part_seg/data.pkl"):
-        dataset = PartNormalDataset(root='../data/shapenetcore_partanno_segmentation_benchmark_v0_normal', npoints=2048,
-                                    classification=False,
-                                    split='test')
-        r = [dataset.get_data(i) for i in np.random.choice(1000, num)]
-        with open("/home/zhaojinjie/PycharmProjects/pointnet2/part_seg/data.pkl", "wb") as fw:
-            pickle.dump(r, fw, protocol=pickle.HIGHEST_PROTOCOL)
-        return r
-
-    with open("/home/zhaojinjie/PycharmProjects/pointnet2/part_seg/data.pkl", "rb") as f:
-        r = pickle.load(f, encoding='latin1')
-    return r
-
-
-if __name__ == '__main__':
-    d = PartNormalDataset(root = '../data/shapenetcore_partanno_segmentation_benchmark_v0_normal', split='trainval', npoints=3000)
-    print(len(d))
-
-    i = 500
-    ps, normal, seg = d[i]
-    print(d.datapath[i])
-    print(np.max(seg), np.min(seg))
-    print(ps.shape, seg.shape, normal.shape)
-    print(ps)
-    print(normal)
-
-    sys.path.append('../utils')
-    import show3d_balls
-    show3d_balls.showpoints(ps, normal+1, ballradius=8)
-
-    d = PartNormalDataset(root = '../data/shapenetcore_partanno_segmentation_benchmark_v0_normal', classification = True)
-    print(len(d))
-    ps, normal, cls = d[0]
-    print(ps.shape, type(ps), cls.shape,type(cls))
-
+def list_data(num, npoints=2048, root=DATA_PATH):
+    """Sample ShapeNet test clouds with normals and original part labels."""
+    dataset = PartNormalDataset(root=root, npoints=npoints, split="test")
+    return [dataset.get_data(i) for i in np.random.choice(len(dataset), num)]

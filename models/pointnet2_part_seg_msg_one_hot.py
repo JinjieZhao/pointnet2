@@ -1,25 +1,25 @@
 import os
 import sys
 BASE_DIR = os.path.dirname(__file__)
-sys.path.append(BASE_DIR)
-sys.path.append(os.path.join(BASE_DIR, '../utils'))
-import tensorflow as tf
+if not __package__:
+    sys.path.append(os.path.dirname(os.path.abspath(BASE_DIR)))
+import tensorflow.compat.v1 as tf
 import numpy as np
-import tf_util
-from pointnet_util import pointnet_sa_module, pointnet_sa_module_msg, pointnet_fp_module
+from utils import tf_util
+from utils.pointnet_util import pointnet_sa_module, pointnet_sa_module_msg, pointnet_fp_module
 
 def placeholder_inputs(batch_size, num_point):
     pointclouds_pl = tf.placeholder(tf.float32, shape=(batch_size, num_point, 6))
     labels_pl = tf.placeholder(tf.int32, shape=(batch_size, num_point))
-    cls_labels_pl = tf.placeholder(tf.int32, shape=(batch_size))
+    cls_labels_pl = tf.placeholder(tf.int32, shape=(batch_size,))
     return pointclouds_pl, labels_pl, cls_labels_pl
 
 NUM_CATEGORIES = 16
 
 def get_model(point_cloud, cls_label, is_training, bn_decay=None):
-    """ Classification PointNet, input is BxNx3, output Bx40 """
-    batch_size = point_cloud.get_shape()[0].value
-    num_point = point_cloud.get_shape()[1].value
+    """ Part segmentation, input BxNx6 and B category IDs, output BxNx50. """
+    batch_size = point_cloud.get_shape()[0]
+    num_point = point_cloud.get_shape()[1]
     end_points = {}
     l0_xyz = tf.slice(point_cloud, [0,0,0], [-1,-1,3])
     l0_points = tf.slice(point_cloud, [0,0,3], [-1,-1,3])

@@ -3,10 +3,11 @@ import math
 from datetime import datetime
 import h5py
 import numpy as np
-import tensorflow as tf
+import tensorflow.compat.v1 as tf
 import socket
 import importlib
 import os
+import shutil
 import sys
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR)
@@ -19,7 +20,7 @@ import part_dataset_all_normal
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--gpu', type=int, default=0, help='GPU to use [default: GPU 0]')
-parser.add_argument('--model', default='pointnet2_part_seg', help='Model name [default: model]')
+parser.add_argument('--model', default='pointnet2_part_seg', help='Model name [default: pointnet2_part_seg]')
 parser.add_argument('--log_dir', default='log', help='Log dir [default: log]')
 parser.add_argument('--num_point', type=int, default=2048, help='Point Number [default: 2048]')
 parser.add_argument('--max_epoch', type=int, default=201, help='Epoch to run [default: 201]')
@@ -29,7 +30,10 @@ parser.add_argument('--momentum', type=float, default=0.9, help='Initial learnin
 parser.add_argument('--optimizer', default='adam', help='adam or momentum [default: adam]')
 parser.add_argument('--decay_step', type=int, default=200000, help='Decay step for lr decay [default: 200000]')
 parser.add_argument('--decay_rate', type=float, default=0.7, help='Decay rate for lr decay [default: 0.7]')
+parser.add_argument('--data-root', default=part_dataset_all_normal.DATA_PATH, help='ShapeNetPart root')
 FLAGS = parser.parse_args()
+if not os.path.isfile(os.path.join(FLAGS.data_root, 'synsetoffset2category.txt')):
+    parser.error('ShapeNetPart missing. Set --data-root or run python -m part_seg.evaluate_part --allow-random-init')
 
 EPOCH_CNT = 0
 
@@ -47,8 +51,8 @@ MODEL = importlib.import_module(FLAGS.model) # import network module
 MODEL_FILE = os.path.join(ROOT_DIR, 'models', FLAGS.model+'.py')
 LOG_DIR = FLAGS.log_dir
 if not os.path.exists(LOG_DIR): os.mkdir(LOG_DIR)
-os.system('cp %s %s' % (MODEL_FILE, LOG_DIR)) # bkp of model def
-os.system('cp train.py %s' % (LOG_DIR)) # bkp of train procedure
+shutil.copy2(MODEL_FILE, LOG_DIR)
+shutil.copy2(__file__, LOG_DIR)
 LOG_FOUT = open(os.path.join(LOG_DIR, 'log_train.txt'), 'w')
 LOG_FOUT.write(str(FLAGS)+'\n')
 
@@ -62,7 +66,7 @@ HOSTNAME = socket.gethostname()
 NUM_CLASSES = 50
 
 # Shapenet official train/test split
-DATA_PATH = os.path.join(ROOT_DIR, 'data', 'shapenetcore_partanno_segmentation_benchmark_v0_normal')
+DATA_PATH = FLAGS.data_root
 TRAIN_DATASET = part_dataset_all_normal.PartNormalDataset(root=DATA_PATH, npoints=NUM_POINT, classification=False, split='trainval')
 TEST_DATASET = part_dataset_all_normal.PartNormalDataset(root=DATA_PATH, npoints=NUM_POINT, classification=False, split='test')
 
@@ -93,7 +97,8 @@ def get_bn_decay(batch):
 
 def train():
     with tf.Graph().as_default():
-        with tf.device('/gpu:'+str(GPU_INDEX)):
+        device = f'/gpu:{GPU_INDEX}' if tf.config.list_physical_devices('GPU') else '/cpu:0'
+        with tf.device(device):
             pointclouds_pl, labels_pl = MODEL.placeholder_inputs(BATCH_SIZE, NUM_POINT)
             is_training_pl = tf.placeholder(tf.bool, shape=())
             
@@ -109,7 +114,7 @@ def train():
             loss = MODEL.get_loss(pred, labels_pl)
             tf.summary.scalar('loss', loss)
 
-            correct = tf.equal(tf.argmax(pred, 2), tf.to_int64(labels_pl))
+            correct = tf.equal(tf.argmax(pred, 2), tf.cast(labels_pl, tf.int64))
             accuracy = tf.reduce_sum(tf.cast(correct, tf.float32)) / float(BATCH_SIZE*NUM_POINT)
             tf.summary.scalar('accuracy', accuracy)
 
@@ -152,7 +157,6 @@ def train():
                'step': batch,
                'end_points': end_points}
 
-        best_acc = -1
         for epoch in range(MAX_EPOCH):
             log_string('**** EPOCH %03d ****' % (epoch))
             sys.stdout.flush()
@@ -164,6 +168,11 @@ def train():
             if epoch % 10 == 0:
                 save_path = saver.save(sess, os.path.join(LOG_DIR, "model.ckpt"))
                 log_string("Model saved in file: %s" % save_path)
+
+        train_writer.close()
+        test_writer.close()
+        sess.close()
+
 
 def get_batch(dataset, idxs, start_idx, end_idx):
     bsize = end_idx-start_idx
@@ -244,7 +253,7 @@ def eval_one_epoch(sess, ops, test_writer):
     log_string(str(datetime.now()))
     log_string('---- EPOCH %03d EVALUATION ----'%(EPOCH_CNT))
     
-    batch_data = np.zeros((BATCH_SIZE, NUM_POINT, 3))
+    batch_data = np.zeros((BATCH_SIZE, NUM_POINT, 6))
     batch_label = np.zeros((BATCH_SIZE, NUM_POINT)).astype(np.int32)
     for batch_idx in range(num_batches):
         if batch_idx %20==0:
@@ -303,11 +312,11 @@ def eval_one_epoch(sess, ops, test_writer):
     for cat in shape_ious.keys():
         for iou in shape_ious[cat]:
             all_shape_ious.append(iou)
-        shape_ious[cat] = np.mean(shape_ious[cat])
-    mean_shape_ious = np.mean(list(shape_ious.values()))
+        shape_ious[cat] = np.mean(shape_ious[cat]) if shape_ious[cat] else np.nan
+    mean_shape_ious = np.nanmean(list(shape_ious.values()))
     log_string('eval mean loss: %f' % (loss_sum / float(len(TEST_DATASET)/BATCH_SIZE)))
     log_string('eval accuracy: %f'% (total_correct / float(total_seen)))
-    log_string('eval avg class acc: %f' % (np.mean(np.array(total_correct_class)/np.array(total_seen_class,dtype=np.float))))
+    log_string('eval avg class acc: %f' % (np.mean([c / n for c, n in zip(total_correct_class, total_seen_class) if n])))
     for cat in sorted(shape_ious.keys()):
         log_string('eval mIoU of %s:\t %f'%(cat, shape_ious[cat]))
     log_string('eval mean mIoU: %f' % (mean_shape_ious))

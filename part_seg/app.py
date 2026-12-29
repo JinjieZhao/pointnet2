@@ -1,30 +1,28 @@
-from functools import partial
-import numpy as np
+from flask import Flask, request
 
-from flask import Flask
-from flask_restful import request
-from flask_restful import Resource, Api
-
-import evaluate_part
-
-app = Flask(__name__)
-api = Api(app=app)
-
-s, o = evaluate_part.evaluate()
-eval_one = partial(evaluate_part.eval_one, s, o)
-print("--**-- server initialized --**--")
+from .clouds import REST_PORT, parser
+from .evaluate_part import from_args
 
 
-class PointNet(Resource):
+def create_app(predict):
+    app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
 
-    def get(self):
-        data = request.json['ndarray']
-        array = np.array(data)
+    @app.route("/point", methods=["POST", "GET"])
+    def point():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("ndarray"), list):
+            return {"error": "Expected JSON with an ndarray array"}, 400
+        try:
+            labels = predict(body["ndarray"])
+        except (TypeError, ValueError, OverflowError):
+            return {"error": "Invalid point cloud"}, 400
+        return {"ndarray": labels.tolist()}
 
-        return {'ndarray': eval_one(array).tolist()}
+    return app
 
 
-api.add_resource(PointNet, '/point')
-
-if __name__ == '__main__':
-    app.run()
+if __name__ == "__main__":
+    args = parser(REST_PORT, model=True).parse_args()
+    with from_args(args) as predict:
+        create_app(predict).run(host=args.host, port=args.port, debug=False)

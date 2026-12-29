@@ -1,89 +1,52 @@
-''' Furthest point sampling
-Original author: Haoqiang Fan
-Modified by Charles R. Qi
-All Rights Reserved. 2017. 
-'''
-import tensorflow as tf
-from tensorflow.python.framework import ops
-import sys
-import os
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-sys.path.append(BASE_DIR)
-sampling_module=tf.load_op_library(os.path.join(BASE_DIR, 'tf_sampling_so.so'))
-def prob_sample(inp,inpr):
-    '''
-input:
-    batch_size * ncategory float32
-    batch_size * npoints   float32
-returns:
-    batch_size * npoints   int32
-    '''
-    return sampling_module.prob_sample(inp,inpr)
-ops.NoGradient('ProbSample')
-# TF1.0 API requires set shape in C++
-#@tf.RegisterShape('ProbSample')
-#def _prob_sample_shape(op):
-#    shape1=op.inputs[0].get_shape().with_rank(2)
-#    shape2=op.inputs[1].get_shape().with_rank(2)
-#    return [tf.TensorShape([shape2.dims[0],shape2.dims[1]])]
-def gather_point(inp,idx):
-    '''
-input:
-    batch_size * ndataset * 3   float32
-    batch_size * npoints        int32
-returns:
-    batch_size * npoints * 3    float32
-    '''
-    return sampling_module.gather_point(inp,idx)
-#@tf.RegisterShape('GatherPoint')
-#def _gather_point_shape(op):
-#    shape1=op.inputs[0].get_shape().with_rank(3)
-#    shape2=op.inputs[1].get_shape().with_rank(2)
-#    return [tf.TensorShape([shape1.dims[0],shape2.dims[1],shape1.dims[2]])]
-@tf.RegisterGradient('GatherPoint')
-def _gather_point_grad(op,out_g):
-    inp=op.inputs[0]
-    idx=op.inputs[1]
-    return [sampling_module.gather_point_grad(inp,idx,out_g),None]
-def farthest_point_sample(npoint,inp):
-    '''
-input:
-    int32
-    batch_size * ndataset * 3   float32
-returns:
-    batch_size * npoint         int32
-    '''
-    return sampling_module.farthest_point_sample(inp, npoint)
-ops.NoGradient('FarthestPointSample')
-    
+"""Batched sampling. FPS starts at point zero, as in the CUDA kernel."""
 
-if __name__=='__main__':
-    import numpy as np
-    np.random.seed(100)
-    triangles=np.random.rand(1,5,3,3).astype('float32')
-    with tf.device('/gpu:1'):
-        inp=tf.constant(triangles)
-        tria=inp[:,:,0,:]
-        trib=inp[:,:,1,:]
-        tric=inp[:,:,2,:]
-        areas=tf.sqrt(tf.reduce_sum(tf.cross(trib-tria,tric-tria)**2,2)+1e-9)
-        randomnumbers=tf.random_uniform((1,8192))
-        triids=prob_sample(areas,randomnumbers)
-        tria_sample=gather_point(tria,triids)
-        trib_sample=gather_point(trib,triids)
-        tric_sample=gather_point(tric,triids)
-        us=tf.random_uniform((1,8192))
-        vs=tf.random_uniform((1,8192))
-        uplusv=1-tf.abs(us+vs-1)
-        uminusv=us-vs
-        us=(uplusv+uminusv)*0.5
-        vs=(uplusv-uminusv)*0.5
-        pt_sample=tria_sample+(trib_sample-tria_sample)*tf.expand_dims(us,-1)+(tric_sample-tria_sample)*tf.expand_dims(vs,-1)
-        print('pt_sample: ', pt_sample)
-        reduced_sample=gather_point(pt_sample,farthest_point_sample(1024,pt_sample))
-        print(reduced_sample)
-    with tf.Session('') as sess:
-        ret=sess.run(reduced_sample)
-    print(ret.shape,ret.dtype)
-    import pickle
-    pickle.dump(ret,open('1.pkl','wb'),-1)
+import tensorflow.compat.v1 as tf
+
+from tf_ops import load_native
+
+sampling_module = load_native(__file__)
+
+
+def prob_sample(inp, inpr):
+    if sampling_module is not None:
+        return sampling_module.prob_sample(inp, inpr)
+    cumulative = tf.cumsum(inp, axis=1)
+    return tf.searchsorted(cumulative, inpr * cumulative[:, -1:])
+
+
+def gather_point(inp, idx):
+    if sampling_module is not None:
+        return sampling_module.gather_point(inp, idx)
+    return tf.gather(inp, idx, batch_dims=1)
+
+
+def farthest_point_sample(npoint, inp):
+    if sampling_module is not None:
+        return sampling_module.farthest_point_sample(inp, npoint)
+    inp = tf.convert_to_tensor(inp)
+    # Store only the nearest sampled distance for each point, not an N x N matrix.
+    nearest = tf.fill(tf.shape(inp)[:2], tf.constant(float("inf"), inp.dtype))
+    current = tf.zeros(tf.shape(inp)[:1], tf.int32)
+    samples = tf.TensorArray(tf.int32, size=npoint, element_shape=current.shape)
+
+    def step(i, current, nearest, samples):
+        center = tf.gather(inp, current, batch_dims=1)
+        distance = tf.reduce_sum(tf.square(inp - center[:, None, :]), axis=-1)
+        nearest = tf.minimum(nearest, distance)
+        following = tf.argmax(nearest, axis=1, output_type=tf.int32)
+        return i + 1, following, nearest, samples.write(i, current)
+
+    _, _, _, samples = tf.while_loop(
+        lambda i, *_: i < npoint, step, (0, current, nearest, samples),
+        parallel_iterations=1,
+    )
+    return tf.transpose(samples.stack())
+
+
+if sampling_module is not None:
+    tf.no_gradient("ProbSample")
+    tf.no_gradient("FarthestPointSample")
+
+    @tf.RegisterGradient("GatherPoint")
+    def _gather_point_grad(op, grad):
+        return [sampling_module.gather_point_grad(*op.inputs, grad), None]

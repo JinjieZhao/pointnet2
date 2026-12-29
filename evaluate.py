@@ -2,14 +2,13 @@
     Evaluate classification performance with optional voting.
     Will use H5 dataset in default. If using normal, will shift to the normal dataset.
 '''
-import tensorflow as tf
+import tensorflow.compat.v1 as tf
 import numpy as np
 import argparse
 import socket
 import importlib
 import time
 import os
-import scipy.misc
 import sys
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = BASE_DIR
@@ -151,9 +150,9 @@ def eval_one_epoch(sess, ops, num_votes=1, topk=1):
     
     log_string('eval mean loss: %f' % (loss_sum / float(batch_idx)))
     log_string('eval accuracy: %f'% (total_correct / float(total_seen)))
-    log_string('eval avg class acc: %f' % (np.mean(np.array(total_correct_class)/np.array(total_seen_class,dtype=np.float))))
+    log_string('eval avg class acc: %f' % (np.mean(np.array(total_correct_class)/np.array(total_seen_class,dtype=float))))
 
-    class_accuracies = np.array(total_correct_class)/np.array(total_seen_class,dtype=np.float)
+    class_accuracies = np.array(total_correct_class)/np.array(total_seen_class,dtype=float)
     for i, name in enumerate(SHAPE_NAMES):
         log_string('%10s:\t%0.3f' % (name, class_accuracies[i]))
 

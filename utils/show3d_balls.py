@@ -16,14 +16,18 @@ def onmouse(*args):
     mousex=x/float(showsz)
     mousey=y/float(showsz)
     changed=True
-cv2.namedWindow('show3d')
-cv2.moveWindow('show3d',0,0)
-cv2.setMouseCallback('show3d',onmouse)
+try:
+    dll = np.ctypeslib.load_library('render_balls_so', BASE_DIR)
+except OSError:
+    dll = None
 
-dll=np.ctypeslib.load_library(os.path.join(BASE_DIR, 'render_balls_so'),'.')
 
 def showpoints(xyz,c_gt=None, c_pred = None ,waittime=0,showrot=False,magnifyBlue=0,freezerot=False,background=(0,0,0),normalizecolor=True,ballradius=10):
     global showsz,mousex,mousey,zoom,changed
+
+    cv2.namedWindow('show3d')
+    cv2.moveWindow('show3d',0,0)
+    cv2.setMouseCallback('show3d',onmouse)
     xyz=xyz-xyz.mean(axis=0)
     radius=((xyz**2).sum(axis=-1)**0.5).max()
     xyz/=(radius*2.2)/showsz
@@ -73,17 +77,22 @@ def showpoints(xyz,c_gt=None, c_pred = None ,waittime=0,showrot=False,magnifyBlu
 
         ixyz=nxyz.astype('int32')
         show[:]=background
-        dll.render_ball(
-            ct.c_int(show.shape[0]),
-            ct.c_int(show.shape[1]),
-            show.ctypes.data_as(ct.c_void_p),
-            ct.c_int(ixyz.shape[0]),
-            ixyz.ctypes.data_as(ct.c_void_p),
-            c0.ctypes.data_as(ct.c_void_p),
-            c1.ctypes.data_as(ct.c_void_p),
-            c2.ctypes.data_as(ct.c_void_p),
-            ct.c_int(ballradius)
-        )
+        if dll is None:
+            for i in np.argsort(ixyz[:, 2]):
+                color = (float(c0[i]), float(c1[i]), float(c2[i]))
+                cv2.circle(show, tuple(ixyz[i, :2]), ballradius, color, thickness=-1)
+        else:
+            dll.render_ball(
+                ct.c_int(show.shape[0]),
+                ct.c_int(show.shape[1]),
+                show.ctypes.data_as(ct.c_void_p),
+                ct.c_int(ixyz.shape[0]),
+                ixyz.ctypes.data_as(ct.c_void_p),
+                c0.ctypes.data_as(ct.c_void_p),
+                c1.ctypes.data_as(ct.c_void_p),
+                c2.ctypes.data_as(ct.c_void_p),
+                ct.c_int(ballradius)
+            )
 
         if magnifyBlue>0:
             show[:,:,0]=np.maximum(show[:,:,0],np.roll(show[:,:,0],1,axis=0))
@@ -93,9 +102,9 @@ def showpoints(xyz,c_gt=None, c_pred = None ,waittime=0,showrot=False,magnifyBlu
             if magnifyBlue>=2:
                 show[:,:,0]=np.maximum(show[:,:,0],np.roll(show[:,:,0],-1,axis=1))
         if showrot:
-            cv2.putText(show,'xangle %d'%(int(xangle/np.pi*180)),(30,showsz-30),0,0.5,cv2.cv.CV_RGB(255,0,0))
-            cv2.putText(show,'yangle %d'%(int(yangle/np.pi*180)),(30,showsz-50),0,0.5,cv2.cv.CV_RGB(255,0,0))
-            cv2.putText(show,'zoom %d%%'%(int(zoom*100)),(30,showsz-70),0,0.5,cv2.cv.CV_RGB(255,0,0))
+            cv2.putText(show,'xangle %d'%(int(xangle/np.pi*180)),(30,showsz-30),0,0.5,(0,0,255))
+            cv2.putText(show,'yangle %d'%(int(yangle/np.pi*180)),(30,showsz-50),0,0.5,(0,0,255))
+            cv2.putText(show,'zoom %d%%'%(int(zoom*100)),(30,showsz-70),0,0.5,(0,0,255))
     changed=True
     while True:
         if changed:

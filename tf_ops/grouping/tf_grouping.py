@@ -1,105 +1,55 @@
-import tensorflow as tf
-from tensorflow.python.framework import ops
-import sys
-import os
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-sys.path.append(BASE_DIR)
-grouping_module=tf.load_op_library(os.path.join(BASE_DIR, 'tf_grouping_so.so'))
+"""Neighborhood search and feature gathering for PointNet++."""
+
+import tensorflow.compat.v1 as tf
+
+from tf_ops import load_native, squared_distances
+
+grouping_module = load_native(__file__)
+
+
 def query_ball_point(radius, nsample, xyz1, xyz2):
-    '''
-    Input:
-        radius: float32, ball search radius
-        nsample: int32, number of points selected in each ball region
-        xyz1: (batch_size, ndataset, 3) float32 array, input points
-        xyz2: (batch_size, npoint, 3) float32 array, query points
-    Output:
-        idx: (batch_size, npoint, nsample) int32 array, indices to input points
-        pts_cnt: (batch_size, npoint) int32 array, number of unique points in each local region
-    '''
-    #return grouping_module.query_ball_point(radius, nsample, xyz1, xyz2)
-    return grouping_module.query_ball_point(xyz1, xyz2, radius, nsample)
-ops.NoGradient('QueryBallPoint')
+    """Take the first nsample hits in input order and repeat the first for padding."""
+    if grouping_module is not None:
+        return grouping_module.query_ball_point(xyz1, xyz2, radius, nsample)
+    distances = squared_distances(xyz2, xyz1)
+    n = tf.shape(distances)[-1]
+    inside = distances < radius ** 2
+    counts = tf.minimum(tf.reduce_sum(tf.cast(inside, tf.int32), axis=-1), nsample)
+    # Rank valid indices before the sentinel, even when nsample exceeds n.
+    ranks = tf.where_v2(inside, tf.range(n), n)
+    ranks = tf.pad(ranks, [[0, 0], [0, 0], [0, nsample]], constant_values=n)
+    idx = -tf.nn.top_k(-ranks, k=nsample).values
+    first = tf.where_v2(counts > 0, idx[..., 0], 0)
+    return tf.where_v2(idx < n, idx, first[..., None]), counts
+
+
 def select_top_k(k, dist):
-    '''
-    Input:
-        k: int32, number of k SMALLEST elements selected
-        dist: (b,m,n) float32 array, distance matrix, m query points, n dataset points
-    Output:
-        idx: (b,m,n) int32 array, first k in n are indices to the top k
-        dist_out: (b,m,n) float32 array, first k in n are the top k
-    '''
-    return grouping_module.selection_sort(dist, k)
-ops.NoGradient('SelectionSort')
+    if grouping_module is not None:
+        return grouping_module.selection_sort(dist, k)
+    idx = tf.argsort(dist, stable=True)
+    return idx, tf.gather(dist, idx, batch_dims=2)
+
+
 def group_point(points, idx):
-    '''
-    Input:
-        points: (batch_size, ndataset, channel) float32 array, points to sample from
-        idx: (batch_size, npoint, nsample) int32 array, indices to points
-    Output:
-        out: (batch_size, npoint, nsample, channel) float32 array, values sampled from points
-    '''
-    return grouping_module.group_point(points, idx)
-@tf.RegisterGradient('GroupPoint')
-def _group_point_grad(op, grad_out):
-    points = op.inputs[0]
-    idx = op.inputs[1]
-    return [grouping_module.group_point_grad(points, idx, grad_out), None]
+    if grouping_module is not None:
+        return grouping_module.group_point(points, idx)
+    return tf.gather(points, idx, batch_dims=1)
+
 
 def knn_point(k, xyz1, xyz2):
-    '''
-    Input:
-        k: int32, number of k in k-nn search
-        xyz1: (batch_size, ndataset, c) float32 array, input points
-        xyz2: (batch_size, npoint, c) float32 array, query points
-    Output:
-        val: (batch_size, npoint, k) float32 array, L2 distances
-        idx: (batch_size, npoint, k) int32 array, indices to input points
-    '''
-    b = xyz1.get_shape()[0].value
-    n = xyz1.get_shape()[1].value
-    c = xyz1.get_shape()[2].value
-    m = xyz2.get_shape()[1].value
-    print(b, n, c, m)
-    print(xyz1, (b,1,n,c))
-    xyz1 = tf.tile(tf.reshape(xyz1, (b,1,n,c)), [1,m,1,1])
-    xyz2 = tf.tile(tf.reshape(xyz2, (b,m,1,c)), [1,1,n,1])
-    dist = tf.reduce_sum((xyz1-xyz2)**2, -1)
-    print(dist, k)
-    outi, out = select_top_k(k, dist)
-    idx = tf.slice(outi, [0,0,0], [-1,-1,k])
-    val = tf.slice(out, [0,0,0], [-1,-1,k])
-    print(idx, val)
-    #val, idx = tf.nn.top_k(-dist, k=k) # ONLY SUPPORT CPU
-    return val, idx
+    """Return squared distances and indices of the nearest k points in xyz1."""
+    dist = squared_distances(xyz2, xyz1)
+    if grouping_module is not None:
+        idx, values = select_top_k(k, dist)
+        return values[..., :k], idx[..., :k]
+    values, idx = tf.nn.top_k(-dist, k=k)
+    return -values, idx
 
-if __name__=='__main__':
-    knn=True
-    import numpy as np
-    import time
-    np.random.seed(100)
-    pts = np.random.random((32,512,64)).astype('float32')
-    tmp1 = np.random.random((32,512,3)).astype('float32')
-    tmp2 = np.random.random((32,128,3)).astype('float32')
-    with tf.device('/gpu:1'):
-        points = tf.constant(pts)
-        xyz1 = tf.constant(tmp1)
-        xyz2 = tf.constant(tmp2)
-        radius = 0.1 
-        nsample = 64
-        if knn:
-            _, idx = knn_point(nsample, xyz1, xyz2)
-            grouped_points = group_point(points, idx)
-        else:
-            idx, _ = query_ball_point(radius, nsample, xyz1, xyz2)
-            grouped_points = group_point(points, idx)
-            #grouped_points_grad = tf.ones_like(grouped_points)
-            #points_grad = tf.gradients(grouped_points, points, grouped_points_grad)
-    with tf.Session('') as sess:
-        now = time.time() 
-        for _ in range(100):
-            ret = sess.run(grouped_points)
-        print(time.time() - now)
-        print(ret.shape, ret.dtype)
-        print(ret)
-    
-    
+
+if grouping_module is not None:
+    tf.no_gradient("QueryBallPoint")
+    tf.no_gradient("SelectionSort")
+
+    @tf.RegisterGradient("GroupPoint")
+    def _group_point_grad(op, grad):
+        return [grouping_module.group_point_grad(*op.inputs, grad), None]

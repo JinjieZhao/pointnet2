@@ -10,7 +10,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(BASE_DIR)
 
 # Draw point cloud
-from eulerangles import euler2mat
+from scipy.spatial.transform import Rotation
 
 # Point cloud IO
 import numpy as np
@@ -206,7 +206,7 @@ def draw_point_cloud(input_points, canvasSize=500, space=200, diameter=25,
         return image
 
     points = input_points[:, switch_xyz]
-    M = euler2mat(zrot, yrot, xrot)
+    M = Rotation.from_euler('zyx', [zrot, yrot, xrot]).as_matrix()
     points = (np.dot(M, points.transpose())).transpose()
 
     # Normalize the point cloud

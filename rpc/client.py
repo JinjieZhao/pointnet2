@@ -1,35 +1,18 @@
-
-
-import time
-
 import grpc
 
-import pointnet2_pb2_grpc
-import converter
-import part_dataset_all_normal
-
-cnt = 100
-
-dataset = part_dataset_all_normal.list_data(cnt)
+from part_seg.clouds import GRPC_PORT, HOST, clouds, parser, report
+from . import converter, pointnet2_pb2_grpc
 
 
-def get_data(dataset):
-    for data in dataset:
-        request = converter.ndarray_to_point_request(data)
-        yield request
-
-
-def run():
-    with grpc.insecure_channel('localhost:50052') as channel:
+def segment(dataset, host=HOST, port=GRPC_PORT):
+    requests = (converter.ndarray_to_point_request(data) for data in dataset)
+    with grpc.insecure_channel(f"{host}:{port}") as channel:
         stub = pointnet2_pb2_grpc.PointStub(channel)
-
-        start = time.time()
-        for reply in stub.Segment(get_data(dataset)):
-            data = converter.point_reply_to_ndarray(reply)
-        end = time.time()
-        print(end - start, 's')
+        for reply in stub.Segment(requests):
+            yield converter.point_reply_to_ndarray(reply)
 
 
-if __name__ == '__main__':
-    for _ in range(3):
-        run()
+if __name__ == "__main__":
+    args = parser(GRPC_PORT, samples=True).parse_args()
+    for labels in segment(clouds(args), args.host, args.port):
+        report(labels)
